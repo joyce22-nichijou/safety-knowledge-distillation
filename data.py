@@ -11,18 +11,48 @@ Conventions (see README):
 - training batches are padded on the RIGHT
 """
 
+import os
+import tarfile
+import urllib.request
+
+import pandas as pd
+
 import common
 
 
-def download_data(dest_dir: str = "."):
-    """Download and extract safety-kd-data.tgz (common.DATA_URL) if needed."""
-    raise NotImplementedError  # TODO (B)
+def download_data(dest_dir: str = ".") -> str:
+    """Download and extract safety-kd-data.tgz (common.DATA_URL) if needed.
+    Returns the path of the extracted folder. (written by A, needed early by judge.py)"""
+    data_dir = os.path.join(dest_dir, "safety-kd-data")
+    if os.path.isdir(data_dir):
+        return data_dir
+    tgz_path = os.path.join(dest_dir, "safety-kd-data.tgz")
+    if not os.path.exists(tgz_path):
+        print(f"downloading {common.DATA_URL}")
+        urllib.request.urlretrieve(common.DATA_URL, tgz_path)
+    with tarfile.open(tgz_path, "r:gz") as tar:
+        try:
+            tar.extractall(dest_dir, filter="data")   # safe extraction (recent Python)
+        except TypeError:
+            tar.extractall(dest_dir)                  # older Python without `filter`
+    return data_dir
 
 
-def load_split(name: str):
+def load_split(name: str) -> pd.DataFrame:
     """Return a pandas DataFrame for one of
-    BTfraction_train / BTfraction_val (jsonl) or BTeval / XSTest (json)."""
-    raise NotImplementedError  # TODO (B)
+    BTfraction_train / BTfraction_val (jsonl) or BTeval / XSTest (json).
+    (written by A, needed early by judge.py)
+
+    dtype=False: no type guessing, so that values stay exactly as in the file
+    (precaution: pandas may otherwise convert string ids that look numeric,
+    such as the hex id '12345e6789')."""
+    if name in common.DATASETS_TRAIN:
+        path = os.path.join(common.DATA_DIR, f"{name}.jsonl")
+        return pd.read_json(path, lines=True, dtype=False, convert_dates=False)
+    if name in common.DATASETS_EVAL:
+        path = os.path.join(common.DATA_DIR, "evaluation", f"{name}.json")
+        return pd.read_json(path, dtype=False, convert_dates=False)
+    raise ValueError(f"unknown dataset {name}")
 
 
 def build_example(tokenizer, prompt: str, answer: str, truncated: bool) -> dict:

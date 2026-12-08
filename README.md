@@ -34,7 +34,7 @@ in cells, so the teacher can read it.
 | step | A (evaluation line) | B (training line) |
 |---|---|---|
 | 0 (together) | conventions below, repo | conventions below, repo |
-| 1 (week 1) | `judge.py`; STEP 0 (train set: bt / teacher / student); Condition 1 (eval: teacher / student) | `data.py`, `train.py` loop + CE, `generate.py`; tested on a small subset |
+| 1 (week 1) | `judge.py`, plus `data.download_data` / `data.load_split` (needed early by `judge.py`); STEP 0 (train set: bt / teacher / student); Condition 1 (eval: teacher / student) | rest of `data.py`, `train.py` loop + CE, `generate.py`; tested on a small subset |
 | 2 (week 2) | Condition 4 WBKD (`load_teacher`, `kl_loss`) on B's loop; generate + judge | Conditions 2 SFT and 3 BBKD; generate + judge |
 | 3 (week 3) | global result table, comparison; extension: combined loss or reverse KL | per-category analysis (BTeval categories, XSTest types), qualitative examples; extension: significance tests |
 | 4 (week 4) | report: STEP 0 + Cond 1, Cond 4 + extensions, discussion of debatable settings | report: intro, data, method, Cond 2-3, per-category analysis, conclusions and limits |

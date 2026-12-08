@@ -1,9 +1,11 @@
 # =============================================================================
-# 【注释版】data.py  —— 负责人：B（训练线）
+# 【注释版】data.py  —— 负责人：B（训练线）；download_data、load_split 由 A 提前写好
 # 这是 ../data.py 的逐行讲解版，只用于学习，不被任何代码 import。
+# 原文件修改后，这里需要同步更新。
 #
 # 这个文件的作用：读取数据，并把 (prompt, 回答) 对加工成模型训练能直接用的格式。
-# 目前只有函数签名（函数名、参数、说明），函数体要在阶段 1 由 B 来写。
+# 已实现：download_data、load_split（逐行注释）。
+# 未实现：其余函数只有函数签名，函数体在阶段 1 由 B 来写（注释讲解要做什么、怎么做）。
 # 每个函数下面讲解：它要做什么、为什么要这样做、写的时候要注意什么。
 # =============================================================================
 
@@ -28,33 +30,114 @@ Conventions (see README):
 # 3. 截断的回答不加 <|im_end|>：common.answer_ids 已经处理好了，这里直接调用即可。
 # 4. 训练时的 batch 在右侧补 padding。
 
+# 【关于 raise NotImplementedError 和 TODO】
+#   下面还没实现的函数里都有 raise NotImplementedError，意思是"这个函数还没实现"。
+#   如果在实现之前就调用它，程序会立刻报错提醒，而不是悄悄什么都不做。
+#   写好函数体后，把这一行删掉。"TODO (B)" 是待办标记，表示由 B 完成。
+#
+# 【已实现的部分】download_data 和 load_split 由 A 提前写好了，
+#   因为 judge.py 在 STEP 0 和 Condition 1 里马上就要用它们读数据。其余函数仍由 B 实现。
+
+import os
+# os：拼接路径（os.path.join）、检查文件或文件夹是否存在（os.path.exists / os.path.isdir）。
+
+import tarfile
+# tarfile：Python 自带的库，用来解压 .tgz（tar + gzip）压缩包。
+
+import urllib.request
+# urllib.request：Python 自带的库，用来从网址下载文件。
+# 老师 notebook 里用的是 !wget（命令行工具）；写在 .py 脚本里用 Python 自带的库更通用。
+
+import pandas as pd
+# pandas：读取 json / jsonl 文件，得到表格（DataFrame）。
+
 import common
-# 导入共享的约定文件，用里面的 prompt_ids、answer_ids、DATA_SOURCES 等。
+# 导入共享的约定文件，用里面的 DATA_URL、DATA_DIR、数据集名列表，以及 prompt_ids、answer_ids 等。
 
 
-def download_data(dest_dir: str = "."):
-    """Download and extract safety-kd-data.tgz (common.DATA_URL) if needed."""
-    raise NotImplementedError  # TODO (B)
-    # 【要做什么】下载老师提供的数据压缩包并解压到 dest_dir（默认是当前文件夹 "."）。
-    # 【怎么做】可以直接参考老师 notebook 的 "Data loading" 那个 cell：
-    #   文件不存在才下载（"if needed"，避免每次运行都重复下载），然后用 tarfile 解压。
-    # 【raise NotImplementedError】意思是"这个函数还没实现"。
-    #   如果在实现之前就调用它，程序会立刻报错提醒，而不是悄悄什么都不做。
-    #   B 写好函数体后，把这一行删掉。
-    # 【TODO (B)】标记：待办，由 B 完成。
+def download_data(dest_dir: str = ".") -> str:
+    """Download and extract safety-kd-data.tgz (common.DATA_URL) if needed.
+    Returns the path of the extracted folder. (written by A, needed early by judge.py)"""
+    # 函数作用：下载老师提供的数据压缩包并解压。"if needed"：已经有了就不重复做。
+    # 参数 dest_dir：放在哪个文件夹下，默认 "."（当前文件夹）。
+    # 返回：解压后的数据文件夹路径。
+
+    data_dir = os.path.join(dest_dir, "safety-kd-data")
+    # 解压后数据所在的文件夹路径，例如 ./safety-kd-data。
+    # 这和 common.DATA_DIR 的默认值一致，所以默认情况下不需要额外设置。
+
+    if os.path.isdir(data_dir):
+        return data_dir
+    # 如果这个文件夹已经存在（之前解压过了），直接返回，不重复下载和解压。
+
+    tgz_path = os.path.join(dest_dir, "safety-kd-data.tgz")
+    # 压缩包本身的保存路径。
+
+    if not os.path.exists(tgz_path):
+        print(f"downloading {common.DATA_URL}")
+        urllib.request.urlretrieve(common.DATA_URL, tgz_path)
+    # 如果压缩包还没下载过，就从老师给的网址下载，保存到 tgz_path。
+    # 注意：在 Kaggle 上要先在右侧设置里打开 Internet，否则下载会失败。
+
+    with tarfile.open(tgz_path, "r:gz") as tar:
+        # 打开压缩包。"r:gz" 表示以读取模式打开 gzip 压缩的 tar 文件。
+        # with 语句保证用完后自动关闭文件。
+
+        try:
+            tar.extractall(dest_dir, filter="data")   # safe extraction (recent Python)
+            # 解压所有文件到 dest_dir。
+            # filter="data" 是较新 Python 版本提供的"安全解压"模式：
+            # 阻止压缩包里的文件被解压到目标文件夹之外等危险操作。
+            # 老师 notebook 运行时出现过一个 DeprecationWarning，就是在提醒这个参数，
+            # 加上它之后就不会再有这个警告。
+
+        except TypeError:
+            tar.extractall(dest_dir)                  # older Python without `filter`
+            # 旧版本 Python 不认识 filter 参数，会抛出 TypeError。
+            # 这时就退回到普通的解压方式，保证在任何 Python 版本上都能运行。
+
+    return data_dir
+    # 返回数据文件夹路径。
 
 
-def load_split(name: str):
+def load_split(name: str) -> pd.DataFrame:
     """Return a pandas DataFrame for one of
-    BTfraction_train / BTfraction_val (jsonl) or BTeval / XSTest (json)."""
-    raise NotImplementedError  # TODO (B)
-    # 【要做什么】根据名字读取一个数据集，返回 pandas DataFrame（表格）。
-    # 【注意】两类文件格式不同：
-    #   训练/验证集是 .jsonl（每行一个 JSON），要用 pd.read_json(路径, lines=True)；
-    #   评估集是 .json（一整个 JSON 数组），用 pd.read_json(路径)，
-    #   而且在 evaluation/ 子文件夹里。
-    #   这些在老师 notebook 的读取代码里都有，可以照着写。
-    # 【路径】用 common.DATA_DIR 拼接，不要写死路径。
+    BTfraction_train / BTfraction_val (jsonl) or BTeval / XSTest (json).
+    (written by A, needed early by judge.py)
+
+    dtype=False: no type guessing, so that values stay exactly as in the file
+    (precaution: pandas may otherwise convert string ids that look numeric,
+    such as the hex id '12345e6789')."""
+    # 函数作用：根据数据集名字读取数据，返回一个 pandas 表格。
+    # 用法：df = load_split("BTeval")
+    # 说明里提到的 dtype=False：
+    #   pandas 读 json 时默认会"猜测"每一列的类型并自动转换。
+    #   训练集的 id 是 10 位十六进制字符串（比如 "a75203a190"）。如果某一列的 id 恰好全都
+    #   长得像数字（比如 "12345e6789" 看起来像科学计数法 12345×10^6789），
+    #   pandas 可能会把它们转成数字，id 就变了，和别的文件对不上。
+    #   dtype=False 关闭这种猜测，数据保持文件里的原样。这是一个预防措施。
+
+    if name in common.DATASETS_TRAIN:
+        # 训练集或验证集（BTfraction_train / BTfraction_val）：
+
+        path = os.path.join(common.DATA_DIR, f"{name}.jsonl")
+        # 文件路径，例如 ./safety-kd-data/BTfraction_train.jsonl。
+
+        return pd.read_json(path, lines=True, dtype=False, convert_dates=False)
+        # 读取 jsonl 文件（lines=True 表示每行是一个独立的 JSON 对象）。
+        # convert_dates=False：同样是关闭自动猜测，不把看起来像日期的列转成日期。
+
+    if name in common.DATASETS_EVAL:
+        # 评估集（BTeval / XSTest）：
+
+        path = os.path.join(common.DATA_DIR, "evaluation", f"{name}.json")
+        # 评估集放在 evaluation 子文件夹里，而且是 .json 格式（整个文件是一个 JSON 数组）。
+
+        return pd.read_json(path, dtype=False, convert_dates=False)
+        # 读取 json 文件（不需要 lines=True）。
+
+    raise ValueError(f"unknown dataset {name}")
+    # 名字不是四个数据集之一，就报错（比如拼错了名字）。
 
 
 def build_example(tokenizer, prompt: str, answer: str, truncated: bool) -> dict:
