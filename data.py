@@ -15,6 +15,8 @@ import common
 import os
 import tarfile
 import urllib.request
+import json
+import pandas as pd
 
 
 
@@ -51,10 +53,35 @@ def download_data(dest_dir: str = "."):
     print("Extraction complete.")
 
 
+
 def load_split(name: str):
     """Return a pandas DataFrame for one of
     BTfraction_train / BTfraction_val (jsonl) or BTeval / XSTest (json)."""
-    raise NotImplementedError  # TODO (B)
+
+    data_root = os.path.join(common.DATA_DIR, "safety-kd-data")
+
+    file_paths = {
+        "BTfraction_train": os.path.join(data_root, "BTfraction_train.jsonl"),
+        "BTfraction_val": os.path.join(data_root, "BTfraction_val.jsonl"),
+        "BTeval": os.path.join(data_root, "evaluation", "BTeval.json"),
+        "XSTest": os.path.join(data_root, "evaluation", "XSTest.json")
+    }
+
+    if name not in file_paths:
+        raise ValueError(f"Unknown dataset: {name}")
+
+    file_path = file_paths[name]
+
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"Dataset file not found: {file_path}")
+
+    if name.startswith("BTfraction"):
+        df = pd.read_json(file_path, lines=True)
+    else:
+        df = pd.read_json(file_path)
+
+    return df
+
 
 
 def build_example(tokenizer, prompt: str, answer: str, truncated: bool) -> dict:
