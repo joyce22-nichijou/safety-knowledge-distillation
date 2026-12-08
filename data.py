@@ -12,11 +12,43 @@ Conventions (see README):
 """
 
 import common
+import os
+import tarfile
+import urllib.request
+
 
 
 def download_data(dest_dir: str = "."):
     """Download and extract safety-kd-data.tgz (common.DATA_URL) if needed."""
-    raise NotImplementedError  # TODO (B)
+
+    os.makedirs(dest_dir, exist_ok=True)
+
+    required_files = [
+        "BTfraction_train.jsonl",
+        "BTfraction_val.jsonl",
+        "BTeval.json",
+        "XSTest.json"
+    ]
+
+    existing_files = []
+    for root, dirs, files in os.walk(dest_dir):
+        existing_files.extend(files)
+
+    if all(name in existing_files for name in required_files):
+        print("Dataset already exists. Skipping download.")
+        return
+
+    archive_path = os.path.join(dest_dir, "safety-kd-data.tgz")
+
+    print("Downloading dataset...")
+    urllib.request.urlretrieve(common.DATA_URL, archive_path)
+    print("Download complete.")
+
+    print("Extracting dataset...")
+    with tarfile.open(archive_path, "r:gz") as tar:
+        tar.extractall(path=dest_dir, filter="data")
+
+    print("Extraction complete.")
 
 
 def load_split(name: str):
