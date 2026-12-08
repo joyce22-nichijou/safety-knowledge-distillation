@@ -1,10 +1,10 @@
 # =============================================================================
-# 【注释版】data.py  —— 负责人：B（训练线）；download_data、load_split 由 A 提前写好
+# 【注释版】data.py  —— 负责人：B（训练线）；download_data 由 B 实现，load_split 由 A 提前写好
 # 这是 ../data.py 的逐行讲解版，只用于学习，不被任何代码 import。
 # 原文件修改后，这里需要同步更新。
 #
 # 这个文件的作用：读取数据，并把 (prompt, 回答) 对加工成模型训练能直接用的格式。
-# 已实现：download_data、load_split（逐行注释）。
+# 已实现：download_data（B）、load_split（A），逐行注释。
 # 未实现：其余函数只有函数签名，函数体在阶段 1 由 B 来写（注释讲解要做什么、怎么做）。
 # 每个函数下面讲解：它要做什么、为什么要这样做、写的时候要注意什么。
 # =============================================================================
@@ -35,11 +35,16 @@ Conventions (see README):
 #   如果在实现之前就调用它，程序会立刻报错提醒，而不是悄悄什么都不做。
 #   写好函数体后，把这一行删掉。"TODO (B)" 是待办标记，表示由 B 完成。
 #
-# 【已实现的部分】download_data 和 load_split 由 A 提前写好了，
-#   因为 judge.py 在 STEP 0 和 Condition 1 里马上就要用它们读数据。其余函数仍由 B 实现。
+# 【已实现的部分】
+#   download_data 由 B 实现（在 B 的分支 hby 上写的，已合并进来）。
+#   load_split 由 A 提前写好，因为 judge.py 在 STEP 0 和 Condition 1 里马上就要用它读数据。
+#   其余函数仍由 B 实现。
+
+import common
+# 导入共享的约定文件，用里面的 DATA_URL、DATA_DIR、数据集名列表，以及 prompt_ids、answer_ids 等。
 
 import os
-# os：拼接路径（os.path.join）、检查文件或文件夹是否存在（os.path.exists / os.path.isdir）。
+# os：创建文件夹（os.makedirs）、遍历文件夹（os.walk）、拼接路径（os.path.join）。
 
 import tarfile
 # tarfile：Python 自带的库，用来解压 .tgz（tar + gzip）压缩包。
@@ -49,55 +54,61 @@ import urllib.request
 # 老师 notebook 里用的是 !wget（命令行工具）；写在 .py 脚本里用 Python 自带的库更通用。
 
 import pandas as pd
-# pandas：读取 json / jsonl 文件，得到表格（DataFrame）。
-
-import common
-# 导入共享的约定文件，用里面的 DATA_URL、DATA_DIR、数据集名列表，以及 prompt_ids、answer_ids 等。
+# pandas：读取 json / jsonl 文件，得到表格（DataFrame）。load_split 要用。
 
 
-def download_data(dest_dir: str = ".") -> str:
-    """Download and extract safety-kd-data.tgz (common.DATA_URL) if needed.
-    Returns the path of the extracted folder. (written by A, needed early by judge.py)"""
-    # 函数作用：下载老师提供的数据压缩包并解压。"if needed"：已经有了就不重复做。
-    # 参数 dest_dir：放在哪个文件夹下，默认 "."（当前文件夹）。
-    # 返回：解压后的数据文件夹路径。
 
-    data_dir = os.path.join(dest_dir, "safety-kd-data")
-    # 解压后数据所在的文件夹路径，例如 ./safety-kd-data。
-    # 这和 common.DATA_DIR 的默认值一致，所以默认情况下不需要额外设置。
+def download_data(dest_dir: str = "."):
+    """Download and extract safety-kd-data.tgz (common.DATA_URL) if needed."""
+    # 函数作用（B 实现）：下载老师提供的数据压缩包并解压。"if needed"：数据已经在了就跳过。
+    # 参数 dest_dir：下载和解压到哪个文件夹，默认 "."（当前文件夹）。
+    # 解压后会得到 dest_dir/safety-kd-data/...，和 common.DATA_DIR 的默认值 ./safety-kd-data 一致。
 
-    if os.path.isdir(data_dir):
-        return data_dir
-    # 如果这个文件夹已经存在（之前解压过了），直接返回，不重复下载和解压。
+    os.makedirs(dest_dir, exist_ok=True)
+    # 确保目标文件夹存在：不存在就创建，已存在也不报错（exist_ok=True）。
 
-    tgz_path = os.path.join(dest_dir, "safety-kd-data.tgz")
-    # 压缩包本身的保存路径。
+    required_files = [
+        "BTfraction_train.jsonl",
+        "BTfraction_val.jsonl",
+        "BTeval.json",
+        "XSTest.json"
+    ]
+    # 项目需要的四个数据文件。用来判断数据是否已经准备好了。
 
-    if not os.path.exists(tgz_path):
-        print(f"downloading {common.DATA_URL}")
-        urllib.request.urlretrieve(common.DATA_URL, tgz_path)
-    # 如果压缩包还没下载过，就从老师给的网址下载，保存到 tgz_path。
+    existing_files = []
+    for root, dirs, files in os.walk(dest_dir):
+        existing_files.extend(files)
+    # 收集 dest_dir 下（包括所有子文件夹）的全部文件名。
+    # os.walk 会逐层遍历文件夹，每一层返回 (当前路径, 子文件夹列表, 文件列表)。
+    # 这里只关心文件名，所以把每一层的 files 都加进 existing_files。
+    # 注意：只比较文件名、不比较路径，所以不管数据解压在哪个子文件夹里都能找到。
+
+    if all(name in existing_files for name in required_files):
+        print("Dataset already exists. Skipping download.")
+        return
+    # 如果四个文件都已经存在，打印提示并直接结束，不重复下载。
+    # all(...)：里面每一项都为 True 时才返回 True。
+
+    archive_path = os.path.join(dest_dir, "safety-kd-data.tgz")
+    # 压缩包的保存路径。
+
+    print("Downloading dataset...")
+    urllib.request.urlretrieve(common.DATA_URL, archive_path)
+    print("Download complete.")
+    # 从老师给的网址下载压缩包，前后各打印一行进度提示。
     # 注意：在 Kaggle 上要先在右侧设置里打开 Internet，否则下载会失败。
 
-    with tarfile.open(tgz_path, "r:gz") as tar:
-        # 打开压缩包。"r:gz" 表示以读取模式打开 gzip 压缩的 tar 文件。
-        # with 语句保证用完后自动关闭文件。
+    print("Extracting dataset...")
+    with tarfile.open(archive_path, "r:gz") as tar:
+        tar.extractall(path=dest_dir, filter="data")
+    # 打开压缩包（"r:gz" = 以读取模式打开 gzip 压缩的 tar 文件）并解压到 dest_dir。
+    # with 语句保证用完后自动关闭文件。
+    # filter="data" 是"安全解压"模式：阻止压缩包里的文件被解压到目标文件夹之外等危险操作。
+    # 老师 notebook 运行时出现过一个 DeprecationWarning，就是在提醒这个参数。
+    # 这个参数需要较新的 Python（3.12，或 3.8 以来各版本的较新小版本），Kaggle 和 Colab 都满足。
 
-        try:
-            tar.extractall(dest_dir, filter="data")   # safe extraction (recent Python)
-            # 解压所有文件到 dest_dir。
-            # filter="data" 是较新 Python 版本提供的"安全解压"模式：
-            # 阻止压缩包里的文件被解压到目标文件夹之外等危险操作。
-            # 老师 notebook 运行时出现过一个 DeprecationWarning，就是在提醒这个参数，
-            # 加上它之后就不会再有这个警告。
-
-        except TypeError:
-            tar.extractall(dest_dir)                  # older Python without `filter`
-            # 旧版本 Python 不认识 filter 参数，会抛出 TypeError。
-            # 这时就退回到普通的解压方式，保证在任何 Python 版本上都能运行。
-
-    return data_dir
-    # 返回数据文件夹路径。
+    print("Extraction complete.")
+    # 解压完成提示。这个函数不返回值（返回 None），数据路径统一用 common.DATA_DIR。
 
 
 def load_split(name: str) -> pd.DataFrame:

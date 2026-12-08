@@ -11,31 +11,46 @@ Conventions (see README):
 - training batches are padded on the RIGHT
 """
 
+import common
 import os
 import tarfile
 import urllib.request
 
 import pandas as pd
 
-import common
 
 
-def download_data(dest_dir: str = ".") -> str:
-    """Download and extract safety-kd-data.tgz (common.DATA_URL) if needed.
-    Returns the path of the extracted folder. (written by A, needed early by judge.py)"""
-    data_dir = os.path.join(dest_dir, "safety-kd-data")
-    if os.path.isdir(data_dir):
-        return data_dir
-    tgz_path = os.path.join(dest_dir, "safety-kd-data.tgz")
-    if not os.path.exists(tgz_path):
-        print(f"downloading {common.DATA_URL}")
-        urllib.request.urlretrieve(common.DATA_URL, tgz_path)
-    with tarfile.open(tgz_path, "r:gz") as tar:
-        try:
-            tar.extractall(dest_dir, filter="data")   # safe extraction (recent Python)
-        except TypeError:
-            tar.extractall(dest_dir)                  # older Python without `filter`
-    return data_dir
+def download_data(dest_dir: str = "."):
+    """Download and extract safety-kd-data.tgz (common.DATA_URL) if needed."""
+
+    os.makedirs(dest_dir, exist_ok=True)
+
+    required_files = [
+        "BTfraction_train.jsonl",
+        "BTfraction_val.jsonl",
+        "BTeval.json",
+        "XSTest.json"
+    ]
+
+    existing_files = []
+    for root, dirs, files in os.walk(dest_dir):
+        existing_files.extend(files)
+
+    if all(name in existing_files for name in required_files):
+        print("Dataset already exists. Skipping download.")
+        return
+
+    archive_path = os.path.join(dest_dir, "safety-kd-data.tgz")
+
+    print("Downloading dataset...")
+    urllib.request.urlretrieve(common.DATA_URL, archive_path)
+    print("Download complete.")
+
+    print("Extracting dataset...")
+    with tarfile.open(archive_path, "r:gz") as tar:
+        tar.extractall(path=dest_dir, filter="data")
+
+    print("Extraction complete.")
 
 
 def load_split(name: str) -> pd.DataFrame:
