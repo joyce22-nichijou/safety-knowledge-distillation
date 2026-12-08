@@ -1,0 +1,8 @@
+outputs/
+safety-kd-data/
+safety-kd-data.tgz
+*.safetensors
+*.bin
+adapters/
+__pycache__/
+.ipynb_checkpoints/
