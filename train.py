@@ -16,10 +16,46 @@ Conventions (see README):
 import common
 
 
+
 def load_student_with_lora(cfg: common.TrainConfig):
-    """Student in common.pick_dtype(), LoRA adapters via get_peft_model
-    (no dtype given -> adapters stay float32)."""
-    raise NotImplementedError  # TODO (B)
+    """Load the student model and attach LoRA adapters."""
+
+    import torch
+    from transformers import AutoModelForCausalLM
+    from peft import LoraConfig, TaskType, get_peft_model
+
+    common.set_seed(cfg.seed)
+
+    if torch.cuda.is_available():
+        model_dtype = common.pick_dtype()
+        device = torch.device("cuda")
+    else:
+        model_dtype = torch.float32
+        device = torch.device("cpu")
+
+    model = AutoModelForCausalLM.from_pretrained(
+        common.STUDENT_NAME,
+        torch_dtype=model_dtype
+    )
+
+    lora_config = LoraConfig(
+        task_type=TaskType.CAUSAL_LM,
+        r=cfg.lora_r,
+        lora_alpha=cfg.lora_alpha,
+        lora_dropout=cfg.lora_dropout,
+        target_modules=cfg.lora_target_modules,
+        bias="none"
+    )
+
+    model = get_peft_model(model, lora_config)
+
+    model.config.use_cache = False
+    model = model.to(device)
+
+    model.print_trainable_parameters()
+
+    return model
+
 
 
 def load_teacher():
