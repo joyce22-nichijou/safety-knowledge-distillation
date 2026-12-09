@@ -70,17 +70,12 @@ def answer_positions(logits, labels):
 
     import torch
 
-    # Shift logits and labels for next-token prediction.
     shifted_logits = logits[:, :-1, :]
     shifted_labels = labels[:, 1:]
 
-    # Keep only answer-token positions (ignore prompt and padding).
     answer_mask = shifted_labels != -100
 
-    # Select answer logits and convert them to float32.
     logits_NV = shifted_logits[answer_mask].float()
-
-    # Select the corresponding target token IDs.
     targets_N = shifted_labels[answer_mask]
 
     return logits_NV, targets_N
