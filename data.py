@@ -138,10 +138,40 @@ def build_examples(tokenizer, df, source: str) -> list:
     return examples
 
 
+
 def collate(examples: list, pad_id: int) -> dict:
     """Right-pad a list of examples into tensors:
     input_ids (pad_id), attention_mask (0 on padding), labels (-100 on padding)."""
-    raise NotImplementedError  # TODO (B)
+
+    import torch
+
+    max_length = max(len(example["input_ids"]) for example in examples)
+
+    input_ids = []
+    attention_masks = []
+    labels = []
+
+    for example in examples:
+        padding_length = max_length - len(example["input_ids"])
+
+        input_ids.append(
+            example["input_ids"] + [pad_id] * padding_length
+        )
+
+        attention_masks.append(
+            [1] * len(example["input_ids"]) + [0] * padding_length
+        )
+
+        labels.append(
+            example["labels"] + [-100] * padding_length
+        )
+
+    return {
+        "input_ids": torch.tensor(input_ids, dtype=torch.long),
+        "attention_mask": torch.tensor(attention_masks, dtype=torch.long),
+        "labels": torch.tensor(labels, dtype=torch.long)
+    }
+
 
 
 def make_batches(examples: list, micro_batch_size: int, shuffle: bool, seed: int) -> list:
