@@ -34,10 +34,10 @@ def load_student_with_lora(cfg: common.TrainConfig):
         device = torch.device("cpu")
 
     model = AutoModelForCausalLM.from_pretrained(
-        common.STUDENT_NAME,
-        torch_dtype=model_dtype
-    )
-
+    common.STUDENT_NAME,
+    dtype=model_dtype
+)
+  
     lora_config = LoraConfig(
         task_type=TaskType.CAUSAL_LM,
         r=cfg.lora_r,
