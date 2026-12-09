@@ -65,17 +65,26 @@ def load_teacher():
 
 
 
+
 def answer_positions(logits, labels):
-    """Select answer-token logits and targets for causal LM losses."""
+    """Shared helper for every loss.
+    Shift (logits[:, :-1], labels[:, 1:]), keep only positions whose label
+    != -100, return (logits_NV in float32, targets_N).
+    The same boolean mask must be applied to the teacher logits."""
 
     import torch
 
+    # Shift logits and labels for next-token prediction.
     shifted_logits = logits[:, :-1, :]
     shifted_labels = labels[:, 1:]
 
+    # Keep only answer-token positions.
     answer_mask = shifted_labels != -100
 
+    # Select answer logits and convert them to float32.
     logits_NV = shifted_logits[answer_mask].float()
+
+    # Select corresponding target token IDs.
     targets_N = shifted_labels[answer_mask]
 
     return logits_NV, targets_N
