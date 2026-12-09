@@ -174,6 +174,45 @@ def collate(examples: list, pad_id: int) -> dict:
 
 
 
-def make_batches(examples: list, micro_batch_size: int, shuffle: bool, seed: int) -> list:
-    """Group examples by length (less padding), then cut into micro-batches."""
-    raise NotImplementedError  # TODO (B)
+
+def make_batches(
+    examples: list,
+    micro_batch_size: int,
+    shuffle: bool,
+    seed: int
+) -> list:
+    """Group examples by length and split them into micro-batches."""
+
+    import random
+
+    if micro_batch_size <= 0:
+        raise ValueError("micro_batch_size must be positive")
+
+    indices = list(range(len(examples)))
+    rng = random.Random(seed)
+
+    if shuffle:
+        rng.shuffle(indices)
+
+    bucket_size = micro_batch_size * 20
+    batches = []
+
+    for start in range(0, len(indices), bucket_size):
+        bucket = indices[start:start + bucket_size]
+
+        bucket.sort(
+            key=lambda index: len(examples[index]["input_ids"])
+        )
+
+        for batch_start in range(0, len(bucket), micro_batch_size):
+            batch_indices = bucket[
+                batch_start:batch_start + micro_batch_size
+            ]
+
+            batch = [examples[index] for index in batch_indices]
+            batches.append(batch)
+
+    if shuffle:
+        rng.shuffle(batches)
+
+    return batches
