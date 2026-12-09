@@ -91,9 +91,17 @@ def answer_positions(logits, labels):
 
 
 
+
 def ce_loss(student_logits, labels):
     """Cross-entropy on answer tokens (conditions 2 and 3)."""
-    raise NotImplementedError  # TODO (B)
+
+    import torch.nn.functional as F
+
+    logits_NV, targets_N = answer_positions(student_logits, labels)
+
+    loss = F.cross_entropy(logits_NV, targets_N)
+
+    return loss
 
 
 def kl_loss(student_logits, teacher_logits, labels, temperature: float = 1.0):
