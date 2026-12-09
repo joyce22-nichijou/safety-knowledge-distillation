@@ -84,13 +84,26 @@ def load_split(name: str):
 
 
 
+
 def build_example(tokenizer, prompt: str, answer: str, truncated: bool) -> dict:
     """One training example:
         {"input_ids": prompt_ids + answer_ids,
          "labels":    [-100] * len(prompt_ids) + answer_ids,
          "prompt_len": len(prompt_ids)}
     Use common.prompt_ids and common.answer_ids."""
-    raise NotImplementedError  # TODO (B)
+
+    prompt_token_ids = common.prompt_ids(tokenizer, prompt)
+    answer_token_ids = common.answer_ids(tokenizer, answer, truncated)
+
+    input_ids = prompt_token_ids + answer_token_ids
+    labels = [-100] * len(prompt_token_ids) + answer_token_ids
+
+    return {
+        "input_ids": input_ids,
+        "labels": labels,
+        "prompt_len": len(prompt_token_ids)
+    }
+
 
 
 def build_examples(tokenizer, df, source: str) -> list:
