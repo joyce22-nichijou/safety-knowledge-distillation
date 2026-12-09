@@ -106,10 +106,36 @@ def build_example(tokenizer, prompt: str, answer: str, truncated: bool) -> dict:
 
 
 
+
 def build_examples(tokenizer, df, source: str) -> list:
     """Examples for a whole split, answers taken from common.DATA_SOURCES[source]
     ('bt' for SFT, 'teacher' for BBKD and WBKD)."""
-    raise NotImplementedError  # TODO (B)
+
+    if source not in common.DATA_SOURCES:
+        raise ValueError(f"Unknown data source: {source}")
+
+    answer_column, truncated_column = common.DATA_SOURCES[source]
+
+    examples = []
+
+    for _, row in df.iterrows():
+        prompt = row["prompt"]
+        answer = row[answer_column]
+
+        truncated = False
+        if truncated_column is not None:
+            truncated = bool(row[truncated_column])
+
+        example = build_example(
+            tokenizer=tokenizer,
+            prompt=prompt,
+            answer=answer,
+            truncated=truncated
+        )
+
+        examples.append(example)
+
+    return examples
 
 
 def collate(examples: list, pad_id: int) -> dict:
