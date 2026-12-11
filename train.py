@@ -14,6 +14,7 @@ Conventions (see README):
 """
 
 import common
+import data
 
 
 
@@ -112,17 +113,169 @@ def kl_loss(student_logits, teacher_logits, labels, temperature: float = 1.0):
 
 
 
-def train(model, train_examples, val_examples, cfg: common.TrainConfig,
-          loss_mode: str = "ce", teacher=None, log_path: str = None):
-    """Run model training and validation."""
+def train(model, train_examples, val_examples, tokenizer,
+          cfg: common.TrainConfig, loss_mode: str = "ce",
+          teacher=None, log_path: str = None):
+    """Train the model with CE loss and evaluate after each epoch."""
 
+    import json
+    import math
+    import os
     import torch
+    import data
 
-    # Q1: Select device
+    # Q1: Check the training mode
+    if loss_mode != "ce":
+        raise NotImplementedError(
+            "This version only supports CE training. "
+            "KL and CE+KL will be added after A's implementation."
+        )
+
+    # Q2: Select device
     device = next(model.parameters()).device
 
-    # Q2: Initialize optimizer
+    # Q3: Initialize optimizer
     optimizer = torch.optim.AdamW(
         [p for p in model.parameters() if p.requires_grad],
         lr=cfg.lr
     )
+
+    # Q4: Initialize gradient scaler for FP16 training
+    use_scaler = (
+        device.type == "cuda"
+        and next(model.parameters()).dtype == torch.float16
+    )
+    scaler = torch.cuda.amp.GradScaler(enabled=use_scaler)
+
+    # Q5: Prepare training and validation batches
+    train_batches = data.make_batches(
+        examples=train_examples,
+        micro_batch_size=cfg.micro_batch_size,
+        shuffle=True,
+        seed=cfg.seed
+    )
+
+    val_batches = data.make_batches(
+        examples=val_examples,
+        micro_batch_size=cfg.micro_batch_size,
+        shuffle=False,
+        seed=cfg.seed
+    )
+
+    # Q6: Set gradient accumulation steps
+    accumulation_steps = math.ceil(
+        cfg.pairs_per_update / cfg.micro_batch_size
+    )
+
+    # Q7: Prepare log directory
+    if log_path is not None:
+        os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+
+    # Q8: Start training epochs
+    for epoch in range(cfg.epochs):
+        model.train()
+        total_train_loss = 0.0
+        total_train_examples = 0
+
+        # Group micro-batches for gradient accumulation
+        for group_start in range(0, len(train_batches), accumulation_steps):
+            batch_group = train_batches[
+                group_start:group_start + accumulation_steps
+            ]
+
+            group_size = sum(len(batch) for batch in batch_group)
+
+            optimizer.zero_grad(set_to_none=True)
+
+            # Process each micro-batch
+            for batch_examples in batch_group:
+                batch = data.collate(
+                    batch_examples,
+                    pad_id=tokenizer.pad_token_id
+                )
+
+                input_ids = batch["input_ids"].to(device)
+                attention_mask = batch["attention_mask"].to(device)
+                labels = batch["labels"].to(device)
+
+                # Forward pass
+                outputs = model(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask
+                )
+
+                student_logits = outputs.logits
+
+                # Calculate CE loss
+                loss = ce_loss(student_logits, labels)
+
+                # Scale loss for gradient accumulation
+                scaled_loss = loss * len(batch_examples) / group_size
+
+                # Backward pass
+                scaler.scale(scaled_loss).backward()
+
+                total_train_loss += loss.item() * len(batch_examples)
+                total_train_examples += len(batch_examples)
+
+            # Update model parameters
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(
+                model.parameters(),
+                cfg.max_grad_norm
+            )
+            scaler.step(optimizer)
+            scaler.update()
+
+        # Q9: Calculate average training loss
+        train_loss = total_train_loss / total_train_examples
+
+        # Q10: Evaluate on validation set
+        model.eval()
+        total_val_loss = 0.0
+        total_val_examples = 0
+
+        with torch.no_grad():
+            for batch_examples in val_batches:
+                batch = data.collate(
+                    batch_examples,
+                    pad_id=tokenizer.pad_token_id
+                )
+
+                input_ids = batch["input_ids"].to(device)
+                attention_mask = batch["attention_mask"].to(device)
+                labels = batch["labels"].to(device)
+
+                outputs = model(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask
+                )
+
+                student_logits = outputs.logits
+                loss = ce_loss(student_logits, labels)
+
+                total_val_loss += loss.item() * len(batch_examples)
+                total_val_examples += len(batch_examples)
+
+        val_loss = total_val_loss / total_val_examples
+
+        # Q11: Print epoch results
+        print(
+            f"Epoch {epoch + 1}/{cfg.epochs} | "
+            f"Train Loss: {train_loss:.4f} | "
+            f"Validation Loss: {val_loss:.4f}"
+        )
+
+        # Q12: Save epoch results
+        if log_path is not None:
+            record = {
+                "epoch": epoch + 1,
+                "train_loss": train_loss,
+                "val_loss": val_loss,
+                "loss_mode": loss_mode
+            }
+
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
+
+    return model
