@@ -111,9 +111,18 @@ def kl_loss(student_logits, teacher_logits, labels, temperature: float = 1.0):
     raise NotImplementedError  # TODO (A)
 
 
+
 def train(model, train_examples, val_examples, cfg: common.TrainConfig,
           loss_mode: str = "ce", teacher=None, log_path: str = None):
-    """loss_mode: 'ce' (SFT, BBKD), 'kl' (WBKD), 'ce+kl' (extension:
-    cfg.alpha_ce * CE + cfg.beta_kl * T^2 * KL).
-    Logs train / val loss per epoch to log_path (jsonl). Returns the model."""
-    raise NotImplementedError  # TODO (B; A plugs in 'kl' and 'ce+kl')
+    """Run model training and validation."""
+
+    import torch
+
+    # Q1: Select device
+    device = next(model.parameters()).device
+
+    # Q2: Initialize optimizer
+    optimizer = torch.optim.AdamW(
+        [p for p in model.parameters() if p.requires_grad],
+        lr=cfg.lr
+    )
