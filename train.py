@@ -210,7 +210,7 @@ def train(model, train_examples, val_examples, tokenizer,
                 loss = ce_loss(student_logits, labels)
 
                 # Scale loss for gradient accumulation
-                scaled_loss = loss * len(batch_examples) / group_size
+                scaled_loss = loss / cfg.pairs_per_update
 
                 # Backward pass
                 scaler.scale(scaled_loss).backward()
