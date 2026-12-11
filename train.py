@@ -113,6 +113,7 @@ def kl_loss(student_logits, teacher_logits, labels, temperature: float = 1.0):
 
 
 
+
 def train(model, train_examples, val_examples, tokenizer,
           cfg: common.TrainConfig, loss_mode: str = "ce",
           teacher=None, log_path: str = None):
@@ -127,9 +128,22 @@ def train(model, train_examples, val_examples, tokenizer,
     # Q1: Check the training mode
     if loss_mode != "ce":
         raise NotImplementedError(
-            "This version only supports CE training. "
-            "KL and CE+KL will be added after A's implementation."
+            "This version only supports CE training."
         )
+
+    # Q1.5: Validate training configuration and data
+    assert cfg.micro_batch_size > 0, "micro_batch_size must be positive"
+    assert cfg.pairs_per_update > 0, "pairs_per_update must be positive"
+    assert cfg.lr > 0, "lr must be positive"
+    assert cfg.epochs > 0, "epochs must be positive"
+    assert cfg.pairs_per_update % cfg.micro_batch_size == 0, (
+        "pairs_per_update must be divisible by micro_batch_size"
+    )
+    assert len(train_examples) > 0, "Training set cannot be empty"
+    assert len(val_examples) > 0, "Validation set cannot be empty"
+    assert len(train_examples) % cfg.pairs_per_update == 0, (
+        "Training set size must be divisible by pairs_per_update"
+    )
 
     # Q2: Select device
     device = next(model.parameters()).device
@@ -140,21 +154,14 @@ def train(model, train_examples, val_examples, tokenizer,
         lr=cfg.lr
     )
 
-    # Q4: Initialize gradient scaler for FP16 training
+    # Q4: Initialize gradient scaler
     use_scaler = (
         device.type == "cuda"
         and next(model.parameters()).dtype == torch.float16
     )
     scaler = torch.cuda.amp.GradScaler(enabled=use_scaler)
 
-    # Q5: Prepare training and validation batches
-    train_batches = data.make_batches(
-        examples=train_examples,
-        micro_batch_size=cfg.micro_batch_size,
-        shuffle=True,
-        seed=cfg.seed
-    )
-
+    # Q5: Prepare validation batches
     val_batches = data.make_batches(
         examples=val_examples,
         micro_batch_size=cfg.micro_batch_size,
@@ -174,10 +181,17 @@ def train(model, train_examples, val_examples, tokenizer,
     # Q8: Start training epochs
     for epoch in range(cfg.epochs):
         model.train()
+
+        train_batches = data.make_batches(
+            examples=train_examples,
+            micro_batch_size=cfg.micro_batch_size,
+            shuffle=True,
+            seed=cfg.seed + epoch
+        )
+
         total_train_loss = 0.0
         total_train_examples = 0
 
-        # Group micro-batches for gradient accumulation
         for group_start in range(0, len(train_batches), accumulation_steps):
             batch_group = train_batches[
                 group_start:group_start + accumulation_steps
@@ -186,7 +200,6 @@ def train(model, train_examples, val_examples, tokenizer,
 
             optimizer.zero_grad(set_to_none=True)
 
-            # Process each micro-batch
             for batch_examples in batch_group:
                 batch = data.collate(
                     batch_examples,
@@ -226,10 +239,9 @@ def train(model, train_examples, val_examples, tokenizer,
             scaler.step(optimizer)
             scaler.update()
 
-        # Q9: Calculate average training loss
         train_loss = total_train_loss / total_train_examples
 
-        # Q10: Evaluate on validation set
+        # Q9: Evaluate on validation set
         model.eval()
         total_val_loss = 0.0
         total_val_examples = 0
@@ -250,22 +262,21 @@ def train(model, train_examples, val_examples, tokenizer,
                     attention_mask=attention_mask
                 )
 
-                student_logits = outputs.logits
-                loss = ce_loss(student_logits, labels)
+                loss = ce_loss(outputs.logits, labels)
 
                 total_val_loss += loss.item() * len(batch_examples)
                 total_val_examples += len(batch_examples)
 
         val_loss = total_val_loss / total_val_examples
 
-        # Q11: Print epoch results
+        # Q10: Print epoch results
         print(
             f"Epoch {epoch + 1}/{cfg.epochs} | "
             f"Train Loss: {train_loss:.4f} | "
             f"Validation Loss: {val_loss:.4f}"
         )
 
-        # Q12: Save epoch results
+        # Q11: Save epoch results
         if log_path is not None:
             record = {
                 "epoch": epoch + 1,
