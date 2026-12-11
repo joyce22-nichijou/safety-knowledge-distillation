@@ -197,6 +197,7 @@ def train(model, train_examples, val_examples, tokenizer,
                 group_start:group_start + accumulation_steps
             ]
 
+            group_size = sum(len(batch) for batch in batch_group)
 
             optimizer.zero_grad(set_to_none=True)
 
@@ -222,7 +223,7 @@ def train(model, train_examples, val_examples, tokenizer,
                 loss = ce_loss(student_logits, labels)
 
                 # Scale loss for gradient accumulation
-                scaled_loss = loss / cfg.pairs_per_update
+                scaled_loss = loss * len(batch_examples) / group_size
 
                 # Backward pass
                 scaler.scale(scaled_loss).backward()
