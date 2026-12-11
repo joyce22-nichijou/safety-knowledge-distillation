@@ -183,7 +183,6 @@ def train(model, train_examples, val_examples, tokenizer,
                 group_start:group_start + accumulation_steps
             ]
 
-            group_size = sum(len(batch) for batch in batch_group)
 
             optimizer.zero_grad(set_to_none=True)
 
