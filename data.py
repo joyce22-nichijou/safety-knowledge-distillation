@@ -1,3 +1,4 @@
+
 """
 data.py -- OWNER: B (training line)
 
@@ -5,19 +6,18 @@ Loading the data and building training examples / batches.
 
 Conventions (see README):
 - loss only on answer tokens: prompt and padding positions get label -100
-- `labels` has the SAME length as `input_ids` (not shifted here);
+- labels has the SAME length as input_ids (not shifted here);
   the shift by one is done in the loss (train.answer_positions)
 - truncated answers: no <|im_end|> appended (common.answer_ids does it)
 - training batches are padded on the RIGHT
 """
 
-import common
 import os
 import tarfile
 import urllib.request
-import json
-import pandas as pd
 
+import pandas as pd
+import common
 
 
 def download_data(dest_dir: str = "."):
@@ -53,18 +53,32 @@ def download_data(dest_dir: str = "."):
     print("Extraction complete.")
 
 
+def load_split(name: str) -> pd.DataFrame:
+    """Load one of the four project datasets.
 
-def load_split(name: str):
-    """Return a pandas DataFrame for one of
-    BTfraction_train / BTfraction_val (jsonl) or BTeval / XSTest (json)."""
+    Supports BTfraction_train / BTfraction_val (JSONL)
+    and BTeval / XSTest (JSON).
+
+    The data_root follows the directory structure created by
+    download_data() when the archive is extracted into DATA_DIR.
+    dtype=False and convert_dates=False preserve original values.
+    """
 
     data_root = os.path.join(common.DATA_DIR, "safety-kd-data")
 
     file_paths = {
-        "BTfraction_train": os.path.join(data_root, "BTfraction_train.jsonl"),
-        "BTfraction_val": os.path.join(data_root, "BTfraction_val.jsonl"),
-        "BTeval": os.path.join(data_root, "evaluation", "BTeval.json"),
-        "XSTest": os.path.join(data_root, "evaluation", "XSTest.json")
+        "BTfraction_train": os.path.join(
+            data_root, "BTfraction_train.jsonl"
+        ),
+        "BTfraction_val": os.path.join(
+            data_root, "BTfraction_val.jsonl"
+        ),
+        "BTeval": os.path.join(
+            data_root, "evaluation", "BTeval.json"
+        ),
+        "XSTest": os.path.join(
+            data_root, "evaluation", "XSTest.json"
+        )
     }
 
     if name not in file_paths:
@@ -73,27 +87,43 @@ def load_split(name: str):
     file_path = file_paths[name]
 
     if not os.path.exists(file_path):
-        raise FileNotFoundError(f"Dataset file not found: {file_path}")
+        raise FileNotFoundError(
+            f"Dataset file not found: {file_path}"
+        )
 
     if name.startswith("BTfraction"):
-        df = pd.read_json(file_path, lines=True)
-    else:
-        df = pd.read_json(file_path)
+        return pd.read_json(
+            file_path,
+            lines=True,
+            dtype=False,
+            convert_dates=False
+        )
 
-    return df
+    return pd.read_json(
+        file_path,
+        dtype=False,
+        convert_dates=False
+    )
 
 
+def build_example(
+    tokenizer,
+    prompt: str,
+    answer: str,
+    truncated: bool
+) -> dict:
+    """Build one training example.
 
-
-def build_example(tokenizer, prompt: str, answer: str, truncated: bool) -> dict:
-    """One training example:
-        {"input_ids": prompt_ids + answer_ids,
-         "labels":    [-100] * len(prompt_ids) + answer_ids,
-         "prompt_len": len(prompt_ids)}
-    Use common.prompt_ids and common.answer_ids."""
+    Returns:
+        input_ids: prompt_ids + answer_ids
+        labels: -100 for prompt + answer_ids
+        prompt_len: number of prompt tokens
+    """
 
     prompt_token_ids = common.prompt_ids(tokenizer, prompt)
-    answer_token_ids = common.answer_ids(tokenizer, answer, truncated)
+    answer_token_ids = common.answer_ids(
+        tokenizer, answer, truncated
+    )
 
     input_ids = prompt_token_ids + answer_token_ids
     labels = [-100] * len(prompt_token_ids) + answer_token_ids
@@ -105,11 +135,12 @@ def build_example(tokenizer, prompt: str, answer: str, truncated: bool) -> dict:
     }
 
 
-
-
 def build_examples(tokenizer, df, source: str) -> list:
-    """Examples for a whole split, answers taken from common.DATA_SOURCES[source]
-    ('bt' for SFT, 'teacher' for BBKD and WBKD)."""
+    """Build examples for a whole split.
+
+    Answers are taken from common.DATA_SOURCES[source]:
+    'bt' for SFT, 'teacher' for BBKD and WBKD.
+    """
 
     if source not in common.DATA_SOURCES:
         raise ValueError(f"Unknown data source: {source}")
@@ -123,6 +154,7 @@ def build_examples(tokenizer, df, source: str) -> list:
         answer = row[answer_column]
 
         truncated = False
+
         if truncated_column is not None:
             truncated = bool(row[truncated_column])
 
@@ -138,14 +170,22 @@ def build_examples(tokenizer, df, source: str) -> list:
     return examples
 
 
-
 def collate(examples: list, pad_id: int) -> dict:
-    """Right-pad a list of examples into tensors:
-    input_ids (pad_id), attention_mask (0 on padding), labels (-100 on padding)."""
+    """Right-pad examples into tensors.
+
+    input_ids: pad_id on padding positions
+    attention_mask: 0 on padding positions
+    labels: -100 on padding positions
+    """
 
     import torch
 
-    max_length = max(len(example["input_ids"]) for example in examples)
+    if not examples:
+        raise ValueError("examples must not be empty")
+
+    max_length = max(
+        len(example["input_ids"]) for example in examples
+    )
 
     input_ids = []
     attention_masks = []
@@ -168,11 +208,11 @@ def collate(examples: list, pad_id: int) -> dict:
 
     return {
         "input_ids": torch.tensor(input_ids, dtype=torch.long),
-        "attention_mask": torch.tensor(attention_masks, dtype=torch.long),
+        "attention_mask": torch.tensor(
+            attention_masks, dtype=torch.long
+        ),
         "labels": torch.tensor(labels, dtype=torch.long)
     }
-
-
 
 
 def make_batches(
@@ -209,7 +249,10 @@ def make_batches(
                 batch_start:batch_start + micro_batch_size
             ]
 
-            batch = [examples[index] for index in batch_indices]
+            batch = [
+                examples[index] for index in batch_indices
+            ]
+
             batches.append(batch)
 
     if shuffle:
