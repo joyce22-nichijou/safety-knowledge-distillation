@@ -16,6 +16,8 @@ Conventions (see README):
 import common
 import data
 
+LOSS_MODES = ("ce", "kl", "ce+kl")
+
 
 
 def load_student_with_lora(cfg: common.TrainConfig):
@@ -59,10 +61,57 @@ def load_student_with_lora(cfg: common.TrainConfig):
 
 
 
-def load_teacher():
+def load_teacher(device=None):
     """Teacher in common.pick_dtype(), .eval(), requires_grad False.
-    Check that its vocab dim matches the student's logits."""
-    raise NotImplementedError  # TODO (A)
+
+    The teacher only provides probability distributions (WBKD): it is
+    frozen and never trained. By default it is put on the second GPU when
+    there are two (Kaggle T4 x2), so that it does not share memory with
+    the student (cuda:0). The vocab dim is checked against the student's
+    logits in kl_loss."""
+
+    import torch
+    from transformers import AutoModelForCausalLM
+
+    if device is None:
+        if torch.cuda.device_count() >= 2:
+            device = torch.device("cuda:1")
+        elif torch.cuda.is_available():
+            device = torch.device("cuda:0")
+        else:
+            device = torch.device("cpu")
+
+    model_dtype = common.pick_dtype() if device.type == "cuda" else torch.float32
+
+    teacher = AutoModelForCausalLM.from_pretrained(
+        common.TEACHER_NAME,
+        dtype=model_dtype
+    )
+    teacher.config.use_cache = False
+    teacher = teacher.to(device)
+
+    # Frozen: evaluation mode (no dropout) and no gradients
+    teacher.eval()
+    for parameter in teacher.parameters():
+        parameter.requires_grad_(False)
+
+    return teacher
+
+
+def teacher_logits_for(teacher, input_ids, attention_mask):
+    """Teacher logits for a batch, without gradients, on the teacher's device."""
+
+    import torch
+
+    teacher_device = next(teacher.parameters()).device
+
+    with torch.no_grad():
+        outputs = teacher(
+            input_ids=input_ids.to(teacher_device),
+            attention_mask=attention_mask.to(teacher_device)
+        )
+
+    return outputs.logits
 
 
 
@@ -109,7 +158,58 @@ def kl_loss(student_logits, teacher_logits, labels, temperature: float = 1.0):
     """Forward KL(teacher || student) on answer tokens (condition 4),
     averaged over answer tokens; F.kl_div(..., reduction='batchmean')
     on (N, V) tensors."""
-    raise NotImplementedError  # TODO (A)
+
+    import warnings
+    import torch.nn.functional as F
+
+    # Same labels -> same mask: row i of both tensors is the same position
+    student_NV, _ = answer_positions(student_logits, labels)
+    teacher_NV, _ = answer_positions(
+        teacher_logits, labels.to(teacher_logits.device)
+    )
+    teacher_NV = teacher_NV.to(student_NV.device)
+
+    assert student_NV.shape[0] == teacher_NV.shape[0], (
+        "student and teacher must have the same answer positions"
+    )
+
+    # Vocab check: the logit rows beyond the tokenizer's vocabulary are
+    # padding (never real tokens), so the common part is kept if they differ
+    vocab_size = min(student_NV.size(-1), teacher_NV.size(-1))
+    if student_NV.size(-1) != teacher_NV.size(-1):
+        warnings.warn(
+            f"student / teacher vocab dims differ "
+            f"({student_NV.size(-1)} vs {teacher_NV.size(-1)}): "
+            f"keeping the first {vocab_size}"
+        )
+        student_NV = student_NV[:, :vocab_size]
+        teacher_NV = teacher_NV[:, :vocab_size]
+
+    log_q = F.log_softmax(student_NV / temperature, dim=-1)   # student
+    log_p = F.log_softmax(teacher_NV / temperature, dim=-1)   # teacher
+
+    # kl_div(input, target) = KL(target || input) -> KL(teacher || student)
+    return F.kl_div(log_q, log_p, log_target=True, reduction="batchmean")
+
+
+def compute_loss(loss_mode, student_logits, labels, cfg: common.TrainConfig,
+                 teacher_logits=None):
+    """Loss of one micro-batch for the chosen mode:
+    'ce'    : cross-entropy on the answer tokens (SFT, BBKD)
+    'kl'    : beta_kl * T^2 * KL(teacher || student) (WBKD, base: T=1, beta=1)
+    'ce+kl' : alpha_ce * CE + beta_kl * T^2 * KL (extension)"""
+
+    if loss_mode == "ce":
+        return ce_loss(student_logits, labels)
+
+    temperature = cfg.temperature
+    kl = kl_loss(student_logits, teacher_logits, labels, temperature)
+    distill = cfg.beta_kl * temperature ** 2 * kl
+
+    if loss_mode == "kl":
+        return distill
+
+    return cfg.alpha_ce * ce_loss(student_logits, labels) + distill
 
 
 
@@ -117,7 +217,12 @@ def kl_loss(student_logits, teacher_logits, labels, temperature: float = 1.0):
 def train(model, train_examples, val_examples, tokenizer,
           cfg: common.TrainConfig, loss_mode: str = "ce",
           teacher=None, log_path: str = None):
-    """Train the model with CE loss and evaluate after each epoch."""
+    """Train the model and evaluate after each epoch.
+
+    loss_mode: 'ce' (SFT, BBKD), 'kl' (WBKD), 'ce+kl' (extension),
+    see compute_loss. 'kl' and 'ce+kl' need the frozen teacher
+    (load_teacher). The validation loss uses the same loss as training;
+    with a teacher, the validation CE is also logged (comparable to BBKD)."""
 
     import json
     import math
@@ -126,10 +231,18 @@ def train(model, train_examples, val_examples, tokenizer,
     import data
 
     # Q1: Check the training mode
-    if loss_mode != "ce":
-        raise NotImplementedError(
-            "This version only supports CE training."
+    if loss_mode not in LOSS_MODES:
+        raise ValueError(
+            f"loss_mode must be one of {LOSS_MODES}, got {loss_mode!r}"
         )
+
+    uses_teacher = loss_mode != "ce"
+    if uses_teacher and teacher is None:
+        raise ValueError(
+            f"loss_mode {loss_mode!r} needs the teacher model (train.load_teacher())"
+        )
+    if uses_teacher:
+        teacher.eval()
 
     # Q1.5: Validate training configuration and data
     assert cfg.micro_batch_size > 0, "micro_batch_size must be positive"
@@ -219,8 +332,16 @@ def train(model, train_examples, val_examples, tokenizer,
 
                 student_logits = outputs.logits
 
-                # Calculate CE loss
-                loss = ce_loss(student_logits, labels)
+                # Teacher distributions (WBKD only, no gradients)
+                teacher_logits = (
+                    teacher_logits_for(teacher, input_ids, attention_mask)
+                    if uses_teacher else None
+                )
+
+                # Calculate the loss of the chosen mode
+                loss = compute_loss(
+                    loss_mode, student_logits, labels, cfg, teacher_logits
+                )
 
                 # Scale loss for gradient accumulation
                 scaled_loss = loss * len(batch_examples) / group_size
@@ -245,6 +366,7 @@ def train(model, train_examples, val_examples, tokenizer,
         # Q9: Evaluate on validation set
         model.eval()
         total_val_loss = 0.0
+        total_val_ce = 0.0
         total_val_examples = 0
 
         with torch.no_grad():
@@ -263,18 +385,29 @@ def train(model, train_examples, val_examples, tokenizer,
                     attention_mask=attention_mask
                 )
 
-                loss = ce_loss(outputs.logits, labels)
+                teacher_logits = (
+                    teacher_logits_for(teacher, input_ids, attention_mask)
+                    if uses_teacher else None
+                )
+
+                loss = compute_loss(
+                    loss_mode, outputs.logits, labels, cfg, teacher_logits
+                )
+                ce = ce_loss(outputs.logits, labels) if uses_teacher else loss
 
                 total_val_loss += loss.item() * len(batch_examples)
+                total_val_ce += ce.item() * len(batch_examples)
                 total_val_examples += len(batch_examples)
 
         val_loss = total_val_loss / total_val_examples
+        val_ce = total_val_ce / total_val_examples
 
         # Q10: Print epoch results
         print(
             f"Epoch {epoch + 1}/{cfg.epochs} | "
             f"Train Loss: {train_loss:.4f} | "
             f"Validation Loss: {val_loss:.4f}"
+            + (f" | Validation CE: {val_ce:.4f}" if uses_teacher else "")
         )
 
         # Q11: Save epoch results
@@ -283,6 +416,7 @@ def train(model, train_examples, val_examples, tokenizer,
                 "epoch": epoch + 1,
                 "train_loss": train_loss,
                 "val_loss": val_loss,
+                "val_ce": val_ce,
                 "loss_mode": loss_mode
             }
 
